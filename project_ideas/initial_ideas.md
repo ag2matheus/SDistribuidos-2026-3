@@ -1,48 +1,42 @@
-
-
-\# Propostas de Projeto - Sistemas Distribuídos
-
-
-
-\## 1. Sistema Distribuído de Biblioteca
+# Propostas de Projeto - Sistemas DistribuÃ­dos
 
 
 
-Uma aplicação para gerenciamento de empréstimos em uma biblioteca com quatro atendentes trabalhando simultaneamente. Os atendentes recebem solicitações de alunos, consultam o estoque e registram empréstimos e devoluções. O sistema precisa evitar conflitos, como dois atendentes emprestarem o mesmo exemplar.
+## 1. Sistema DistribuÃ­do de Biblioteca
 
 
 
-\## 2. Sistema Distribuído de Matrículas
+Uma aplicaÃ§Ã£o para gerenciamento de emprÃ©stimos em uma biblioteca com quatro atendentes trabalhando simultaneamente. Os atendentes recebem solicitaÃ§Ãµes de alunos, consultam o estoque e registram emprÃ©stimos e devoluÃ§Ãµes. O sistema precisa evitar conflitos, como dois atendentes emprestarem o mesmo exemplar.
 
 
 
-Uma aplicação inspirada no processo de matrícula da UFABC, na qual os alunos solicitam vagas em diferentes disciplinas e acompanham suas posições nas classificações durante o período de matrícula. O sistema processa solicitações simultaneamente, disponibiliza atualizações individuais e consolidadas e, ao final do período, publica os resultados oficiais.
+## 2. Sistema DistribuÃ­do de MatrÃ­culas
 
 
 
-\## 3. Utilização das primitivas do ZooKeeper
+Uma aplicaÃ§Ã£o inspirada no processo de matrÃ­cula da UFABC, na qual os alunos solicitam vagas em diferentes disciplinas e acompanham suas posiÃ§Ãµes nas classificaÃ§Ãµes durante o perÃ­odo de matrÃ­cula. O sistema processa solicitaÃ§Ãµes simultaneamente, disponibiliza atualizaÃ§Ãµes individuais e consolidadas e, ao final do perÃ­odo, publica os resultados oficiais.
 
 
 
-| Primitiva | Biblioteca | Sistema de matrícula |
+## 3. UtilizaÃ§Ã£o das primitivas do ZooKeeper
 
+
+
+| Primitiva | Biblioteca | Sistema de matrÃ­cula |
 |---|---|---|
-
-| \*\*Queue\*\* | Organiza solicitações de empréstimo e distribui tarefas aos atendentes. | Recebe solicitações dos alunos e distribui tarefas aos processos consumidores. |
-
-| \*\*Lock\*\* | Impede que dois atendentes emprestem simultaneamente o mesmo exemplar. | Evita alterações conflitantes na classificação de uma mesma disciplina. |
-
-| \*\*Barrier\*\* | Aguarda os setores concluírem uma etapa antes de liberar uma remessa. | Aguarda as disciplinas solicitadas por um aluno concluírem uma rodada antes de atualizar sua situação consolidada. |
-
-| \*\*Leader Election\*\* | Escolhe um coordenador ativo para operações gerais da biblioteca. | Escolhe o coordenador responsável pela consolidação e publicação das situações dos alunos. |
+| **Queue** | Organiza solicitaÃ§Ãµes de emprÃ©stimo e distribui tarefas aos atendentes. | Recebe solicitaÃ§Ãµes dos alunos e distribui tarefas aos processos consumidores. |
+| **Lock** | Impede emprÃ©stimos simultÃ¢neos do mesmo exemplar. | Evita alteraÃ§Ãµes conflitantes na classificaÃ§Ã£o de uma disciplina. |
+| **Barrier** | Sincroniza setores antes da liberaÃ§Ã£o de uma remessa. | Aguarda as disciplinas solicitadas por um aluno concluÃ­rem uma rodada de atualizaÃ§Ã£o. |
+| **Leader Election** | Escolhe um coordenador ativo para operaÃ§Ãµes gerais da biblioteca. | Escolhe o coordenador responsÃ¡vel pela consolidaÃ§Ã£o e publicaÃ§Ã£o das situaÃ§Ãµes dos alunos. |
 
 
 
-\## 4. Objetivo
+
+## 4. Objetivo
 
 
 
-Demonstrar a aplicação prática das quatro primitivas do ZooKeeper, explorando concorrência, sincronização, compartilhamento de recursos e tolerância a falhas.
+Demonstrar a aplicaÃ§Ã£o prÃ¡tica das quatro primitivas do ZooKeeper, explorando concorrÃªncia, sincronizaÃ§Ã£o, compartilhamento de recursos e tolerÃ¢ncia a falhas.
 
 
 
