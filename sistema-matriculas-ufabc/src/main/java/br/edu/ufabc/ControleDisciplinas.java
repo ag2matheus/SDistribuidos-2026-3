@@ -11,9 +11,11 @@ import java.util.concurrent.TimeUnit;
 
 import org.apache.zookeeper.CreateMode;
 import org.apache.zookeeper.KeeperException;
+import org.apache.zookeeper.Op;
 import org.apache.zookeeper.Watcher;
 import org.apache.zookeeper.ZooDefs;
 import org.apache.zookeeper.ZooKeeper;
+import org.apache.zookeeper.data.Stat;
 
 public class ControleDisciplinas {
 
@@ -286,6 +288,71 @@ public class ControleDisciplinas {
         }
     }
 
+    public String cancelar(String ra, String codigo) throws Exception {
+        if (!ra.matches("[A-Za-z0-9_-]+") ||
+            !codigo.matches("[A-Za-z0-9_-]+")) {
+            throw new Exception("RA ou código inválido.");
+        }
+
+        String disciplina = PAI + "/" + codigo;
+
+        if (zk.exists(disciplina, false) == null) {
+            throw new Exception("Disciplina não encontrada: " + codigo);
+        }
+
+        String meuLock = obterLock(codigo);
+
+        try {
+            String status = "/matriculas/controle/status";
+            Stat versao = new Stat();
+
+            String estado = new String(
+                zk.getData(status, false, versao),
+                StandardCharsets.UTF_8
+            );
+
+            if (!estado.equals("ABERTO")) {
+                throw new Exception(
+                    "Cancelamentos permitidos somente com matrículas abertas."
+                );
+            }
+
+            String pasta = disciplina + "/candidatos";
+
+            for (String no : zk.getChildren(pasta, false)) {
+                String caminho = pasta + "/" + no;
+
+                String dados = new String(
+                    zk.getData(caminho, false, null),
+                    StandardCharsets.UTF_8
+                );
+
+                if (dados.split(";")[0].equals(ra)) {
+                    try {
+                        zk.multi(java.util.Arrays.asList(
+                            Op.check(status, versao.getVersion()),
+                            Op.delete(caminho, -1)
+                        ));
+                    } catch (KeeperException.BadVersionException e) {
+                        throw new Exception(
+                            "O período foi encerrado. Cancelamento não realizado."
+                        );
+                    }
+
+                    return "Inscrição do aluno " + ra +
+                        " cancelada em " + codigo +
+                        ". A classificação foi atualizada.";
+                }
+            }
+
+            return "O aluno " + ra +
+                " não possui inscrição em " + codigo + ".";
+
+        } finally {
+            liberarLock(meuLock);
+        }
+    }
+
     public String consultarResultado(String ra) throws Exception {
         StringBuilder resultado = new StringBuilder();
         boolean encontrou = false;
@@ -360,9 +427,16 @@ public class ControleDisciplinas {
         try {
             controle.inicializar();
 
-            if (args.length == 2 && args[0].equals("consultar")) {
+            if (args.length == 1 && args[0].equals("listar")) {
+                controle.listar();
+
+            } else if (args.length == 2 && args[0].equals("consultar")) {
                 System.out.println(
                     controle.consultarResultado(args[1]));
+
+            } else if (args.length == 3 && args[0].equals("cancelar")) {
+                System.out.println(
+                    controle.cancelar(args[1], args[2]));
 
             } else if (args.length == 2) {
                 System.out.println(
@@ -370,10 +444,9 @@ public class ControleDisciplinas {
 
             } else if (args.length != 0) {
                 System.out.println(
-                    "Uso: ControleDisciplinas <RA> <CODIGO>");
+                    "Comandos: listar | consultar <RA> | cancelar <RA> <CODIGO>"
+                );
             }
-
-            controle.listar();
 
         } finally {
             controle.fechar();
