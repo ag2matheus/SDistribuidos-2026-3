@@ -47,6 +47,8 @@ public class WorkerMatricula {
                     break;
                 }
 
+                long ordem = fila.obterOrdemAtual();
+
                 String[] dados = pedido.split(";", 2);
 
                 if (dados.length != 2) {
@@ -59,7 +61,7 @@ public class WorkerMatricula {
 
                     for (String codigo : codigos) {
                         String resultado = disciplinas.matricular(
-                            ra.trim(), codigo.trim()
+                            ra.trim(), codigo.trim(), ordem
                         );
 
                         System.out.println(resultado);

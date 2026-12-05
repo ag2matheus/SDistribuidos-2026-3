@@ -23,6 +23,7 @@ public class FilaMatriculas {
     private String nomeWorker;
     private String pedidoAtual;
     private String reservaAtual;
+    private long ordemAtual;
 
     public FilaMatriculas() throws Exception {
         this("Worker");
@@ -58,7 +59,6 @@ public class FilaMatriculas {
                     ZooDefs.Ids.OPEN_ACL_UNSAFE,
                     CreateMode.PERSISTENT);
             } catch (KeeperException.NodeExistsException e) {
-                // Outro processo criou o nó.
             }
         }
     }
@@ -110,12 +110,13 @@ public class FilaMatriculas {
                     pedidoAtual = caminho;
                     reservaAtual = reserva;
 
+                    String numero = item.substring(item.lastIndexOf('-') + 1);
+                    ordemAtual = Long.parseLong(numero);
+
                     return new String(dados, StandardCharsets.UTF_8);
 
                 } catch (KeeperException.NodeExistsException e) {
-                    // Outro worker está processando esse pedido.
                 } catch (KeeperException.NoNodeException e) {
-                    // O pedido já foi removido.
                     try {
                         zk.delete(reserva, -1);
                     } catch (KeeperException.NoNodeException ignorado) {
@@ -130,6 +131,10 @@ public class FilaMatriculas {
 
             espera.await(1, TimeUnit.SECONDS);
         }
+    }
+
+    public long obterOrdemAtual() {
+        return ordemAtual;
     }
 
     public void confirmar() throws Exception {
@@ -147,6 +152,7 @@ public class FilaMatriculas {
         } finally {
             pedidoAtual = null;
             reservaAtual = null;
+            ordemAtual = 0;
         }
     }
 

@@ -26,12 +26,12 @@ public class ControleDisciplinas {
     private static class Candidato {
         String ra;
         double cr;
-        String no;
+        long ordem;
 
-        Candidato(String ra, double cr, String no) {
+        Candidato(String ra, double cr, long ordem) {
             this.ra = ra;
             this.cr = cr;
-            this.no = no;
+            this.ordem = ordem;
         }
     }
 
@@ -162,11 +162,20 @@ public class ControleDisciplinas {
 
             String[] partes = dados.split(";");
 
-            if (partes.length == 2) {
+            if (partes.length >= 2) {
+                long ordem;
+
+                if (partes.length >= 3) {
+                    ordem = Long.parseLong(partes[2]);
+                } else {
+                    ordem = Long.parseLong(
+                        no.substring(no.lastIndexOf('-') + 1));
+                }
+
                 candidatos.add(new Candidato(
                     partes[0],
                     Double.parseDouble(partes[1]),
-                    no
+                    ordem
                 ));
             }
         }
@@ -174,7 +183,7 @@ public class ControleDisciplinas {
         candidatos.sort(
             Comparator.comparingDouble((Candidato c) -> c.cr)
                 .reversed()
-                .thenComparing(c -> c.no)
+                .thenComparingLong(c -> c.ordem)
         );
 
         return candidatos;
@@ -211,6 +220,12 @@ public class ControleDisciplinas {
     }
 
     public String matricular(String ra, String codigo) throws Exception {
+        return matricular(ra, codigo, System.currentTimeMillis());
+    }
+
+    public String matricular(String ra, String codigo, long ordem)
+            throws Exception {
+
         if (!ra.matches("[A-Za-z0-9_-]+") ||
             !codigo.matches("[A-Za-z0-9_-]+")) {
             throw new Exception("RA ou código inválido.");
@@ -256,7 +271,8 @@ public class ControleDisciplinas {
 
             zk.create(
                 candidatos + "/candidato-",
-                (ra + ";" + cr).getBytes(StandardCharsets.UTF_8),
+                (ra + ";" + cr + ";" + ordem)
+                    .getBytes(StandardCharsets.UTF_8),
                 ZooDefs.Ids.OPEN_ACL_UNSAFE,
                 CreateMode.PERSISTENT_SEQUENTIAL);
 
@@ -272,7 +288,6 @@ public class ControleDisciplinas {
 
     public String consultarResultado(String ra) throws Exception {
         StringBuilder resultado = new StringBuilder();
-
         boolean encontrou = false;
 
         for (CatalogoDisciplinas.Disciplina disciplina :
