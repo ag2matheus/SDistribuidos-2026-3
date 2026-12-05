@@ -1,7 +1,9 @@
 
 package br.edu.ufabc;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -13,14 +15,18 @@ import org.apache.zookeeper.ZooKeeper;
 
 public class BarreiraWorkers {
 
-    private static final String CAMINHO = "/matriculas/barreira-encerramento";
+    private static final String CAMINHO =
+        "/matriculas/barreira-encerramento";
+
+    private static final String ELEICAO =
+        "/matriculas/eleicao";
 
     private ZooKeeper zk;
     private String meuNo;
-    private int totalWorkers;
+    private String identificadorWorker;
 
-    public BarreiraWorkers(int totalWorkers) throws Exception {
-        this.totalWorkers = totalWorkers;
+    public BarreiraWorkers(String identificadorWorker) throws Exception {
+        this.identificadorWorker = identificadorWorker;
 
         CountDownLatch conexao = new CountDownLatch(1);
 
@@ -41,14 +47,18 @@ public class BarreiraWorkers {
 
         criarNo("/matriculas");
         criarNo(CAMINHO);
+        criarNo(ELEICAO);
     }
 
     private void criarNo(String caminho) throws Exception {
         if (zk.exists(caminho, false) == null) {
             try {
-                zk.create(caminho, new byte[0],
+                zk.create(
+                    caminho,
+                    new byte[0],
                     ZooDefs.Ids.OPEN_ACL_UNSAFE,
-                    CreateMode.PERSISTENT);
+                    CreateMode.PERSISTENT
+                );
             } catch (KeeperException.NodeExistsException e) {
             }
         }
@@ -56,29 +66,64 @@ public class BarreiraWorkers {
 
     public void aguardar() throws Exception {
 
-        meuNo = zk.create(
-            CAMINHO + "/worker-",
-            new byte[0],
+        meuNo = CAMINHO + "/" + identificadorWorker;
+
+        zk.create(
+            meuNo,
+            identificadorWorker.getBytes(),
             ZooDefs.Ids.OPEN_ACL_UNSAFE,
-            CreateMode.EPHEMERAL_SEQUENTIAL
+            CreateMode.EPHEMERAL
         );
 
         System.out.println("Worker chegou à barreira.");
 
         while (true) {
+
             CountDownLatch espera = new CountDownLatch(1);
 
-            List<String> workers = zk.getChildren(
+            List<String> ativos = zk.getChildren(
+                ELEICAO,
+                evento -> espera.countDown()
+            );
+
+            List<String> chegadas = zk.getChildren(
                 CAMINHO,
                 evento -> espera.countDown()
             );
 
-            if (workers.size() >= totalWorkers) {
-                System.out.println("Todos os workers chegaram à barreira.");
+            Set<String> identificadoresChegaram = new HashSet<>();
+
+            for (String chegada : chegadas) {
+                identificadoresChegaram.add(chegada);
+            }
+
+            ativos.removeIf(
+                worker -> !worker.startsWith("worker-")
+            );
+
+            if (!ativos.contains(identificadorWorker)) {
+                throw new Exception(
+                    "Worker não está mais registrado na eleição."
+                );
+            }
+
+            boolean todosChegaram = true;
+
+            for (String ativo : ativos) {
+                if (!identificadoresChegaram.contains(ativo)) {
+                    todosChegaram = false;
+                    break;
+                }
+            }
+
+            if (todosChegaram) {
+                System.out.println(
+                    "Todos os workers ativos chegaram à barreira."
+                );
                 return;
             }
 
-            espera.await();
+            espera.await(1, TimeUnit.SECONDS);
         }
     }
 
@@ -90,6 +135,7 @@ public class BarreiraWorkers {
         }
 
         while (true) {
+
             CountDownLatch espera = new CountDownLatch(1);
 
             List<String> workers = zk.getChildren(
@@ -102,34 +148,13 @@ public class BarreiraWorkers {
                 return;
             }
 
-            espera.await();
+            espera.await(1, TimeUnit.SECONDS);
         }
     }
 
     public void fechar() throws Exception {
         if (zk != null) {
             zk.close();
-        }
-    }
-
-    public static void main(String[] args) throws Exception {
-
-        String nome = args.length > 0 ? args[0] : "Worker";
-        int total = Integer.getInteger("workers.total", 3);
-
-        BarreiraWorkers barreira = new BarreiraWorkers(total);
-
-        try {
-            System.out.println(nome + " aguardando os demais workers.");
-
-            barreira.aguardar();
-
-            System.out.println(nome + " passou pela barreira.");
-
-            barreira.liberar();
-
-        } finally {
-            barreira.fechar();
         }
     }
 }

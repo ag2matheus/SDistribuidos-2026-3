@@ -49,9 +49,12 @@ public class EleicaoLider {
     private void criarNo(String caminho) throws Exception {
         if (zk.exists(caminho, false) == null) {
             try {
-                zk.create(caminho, new byte[0],
+                zk.create(
+                    caminho,
+                    new byte[0],
                     ZooDefs.Ids.OPEN_ACL_UNSAFE,
-                    CreateMode.PERSISTENT);
+                    CreateMode.PERSISTENT
+                );
             } catch (KeeperException.NodeExistsException e) {
             }
         }
@@ -84,14 +87,16 @@ public class EleicaoLider {
             Collections.sort(workers);
 
             if (workers.size() >= totalWorkers) {
-                String meuNo = meuCaminho.substring(
-                    ELEICAO.length() + 1
-                );
+                String meuNo = obterIdentificador();
 
                 lider = workers.get(0).equals(meuNo);
 
                 if (lider) {
-                    System.out.println(nome + " foi eleito LÍDER!");
+                    System.out.println();
+                    System.out.println("========================================");
+                    System.out.println("       " + nome + " FOI ELEITO LIDER!");
+                    System.out.println("========================================");
+                    System.out.println();
                 }
 
                 return;
@@ -110,13 +115,24 @@ public class EleicaoLider {
             workers.removeIf(item -> !item.startsWith(PREFIXO));
             Collections.sort(workers);
 
-            String meuNo = meuCaminho.substring(
-                ELEICAO.length() + 1
-            );
-
+            String meuNo = obterIdentificador();
             int posicao = workers.indexOf(meuNo);
 
+            if (posicao < 0) {
+                throw new Exception(
+                    "Registro do worker removido da eleição."
+                );
+            }
+
             if (posicao == 0) {
+                if (!lider) {
+                    System.out.println();
+                    System.out.println("========================================");
+                    System.out.println("     " + nome + " ASSUMIU A LIDERANCA!");
+                    System.out.println("========================================");
+                    System.out.println();
+                }
+
                 lider = true;
                 return;
             }
@@ -135,6 +151,28 @@ public class EleicaoLider {
                 espera.await();
             }
         }
+    }
+
+    public String obterIdentificador() {
+        if (meuCaminho == null) {
+            throw new IllegalStateException(
+                "Worker ainda não entrou na eleição."
+            );
+        }
+
+        return meuCaminho.substring(ELEICAO.length() + 1);
+    }
+
+    public boolean souLiderAtual() throws Exception {
+        List<String> workers = zk.getChildren(ELEICAO, false);
+
+        workers.removeIf(item -> !item.startsWith(PREFIXO));
+        Collections.sort(workers);
+
+        lider = !workers.isEmpty() &&
+            workers.get(0).equals(obterIdentificador());
+
+        return lider;
     }
 
     public boolean isLider() {

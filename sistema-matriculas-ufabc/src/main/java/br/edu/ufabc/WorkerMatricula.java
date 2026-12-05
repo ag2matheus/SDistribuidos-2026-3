@@ -14,16 +14,20 @@ public class WorkerMatricula {
         FilaMatriculas fila = new FilaMatriculas(nome);
         ControleDisciplinas disciplinas = new ControleDisciplinas();
         EleicaoLider eleicao = new EleicaoLider(nome);
-        BarreiraWorkers barreira = new BarreiraWorkers(totalWorkers);
+
+        BarreiraWorkers barreira = null;
 
         AtomicBoolean encerrando = new AtomicBoolean(false);
 
         Thread threadEleicao = new Thread(() -> {
             try {
                 eleicao.participar();
+
             } catch (Exception e) {
                 if (!encerrando.get()) {
-                    System.out.println("Erro na eleição: " + e.getMessage());
+                    System.out.println(
+                        "Erro na eleição: " + e.getMessage()
+                    );
                 }
             }
         });
@@ -33,17 +37,26 @@ public class WorkerMatricula {
         try {
             disciplinas.inicializar();
 
-            // Registra o worker na eleição antes de iniciar a thread.
+            // Registra o worker na eleição.
             eleicao.iniciarEleicao();
+
+            // Cria a barreira usando o identificador do worker.
+            barreira = new BarreiraWorkers(
+                eleicao.obterIdentificador()
+            );
+
+            // Inicia o acompanhamento da eleição.
             threadEleicao.start();
 
-            // Aguarda o registro dos três workers e define o líder.
+            // Aguarda a entrada dos três workers.
             eleicao.aguardarEleicao(totalWorkers);
 
             System.out.println(nome + " iniciado.");
 
+            // Aguarda a abertura das matrículas.
             controle.aguardarAbertura();
 
+            // Processa as solicitações da fila.
             while (true) {
 
                 String pedido = fila.consumir(controle);
@@ -59,6 +72,7 @@ public class WorkerMatricula {
 
                 if (dados.length != 2) {
                     System.out.println("Pedido inválido: " + pedido);
+
                 } else {
                     String ra = dados[0];
                     String[] codigos = dados[1].split(",");
@@ -67,7 +81,9 @@ public class WorkerMatricula {
 
                     for (String codigo : codigos) {
                         String resultado = disciplinas.matricular(
-                            ra.trim(), codigo.trim(), ordem
+                            ra.trim(),
+                            codigo.trim(),
+                            ordem
                         );
 
                         System.out.println(resultado);
@@ -77,22 +93,37 @@ public class WorkerMatricula {
                 fila.confirmar();
             }
 
+            // Todos os workers ativos aguardam na barreira.
             System.out.println(nome + " chegou à barreira.");
+
             barreira.aguardar();
 
-            if (eleicao.isLider()) {
-                System.out.println("\nLÍDER: todos os workers terminaram!");
+            // Somente o líder atual publica os resultados.
+            if (eleicao.souLiderAtual()) {
+
+                System.out.println();
+                System.out.println("========================================");
+                System.out.println("     LÍDER: TODOS OS WORKERS TERMINARAM");
+                System.out.println("========================================");
+                System.out.println();
+
                 System.out.println("Resultado final das matrículas:");
+
                 disciplinas.listar();
             }
 
+            // Libera os workers após a publicação.
             barreira.liberar();
 
             System.out.println(nome + " finalizou.");
 
         } finally {
             encerrando.set(true);
-            barreira.fechar();
+
+            if (barreira != null) {
+                barreira.fechar();
+            }
+
             eleicao.fechar();
             disciplinas.fechar();
             fila.fechar();
