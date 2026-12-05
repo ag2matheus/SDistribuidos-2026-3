@@ -15,26 +15,40 @@ import org.apache.zookeeper.ZooKeeper;
 
 public class FilaMatriculas {
 
-    private static final String SERVIDOR = "127.0.0.1:2181";
     private static final String PAI = "/matriculas";
     private static final String FILA = PAI + "/fila";
+    private static final String PROCESSANDO = PAI + "/processando";
 
     private ZooKeeper zk;
+    private String nomeWorker;
+    private String pedidoAtual;
+    private String reservaAtual;
 
     public FilaMatriculas() throws Exception {
+        this("Worker");
+    }
+
+    public FilaMatriculas(String nomeWorker) throws Exception {
+        this.nomeWorker = nomeWorker;
+
         CountDownLatch conexao = new CountDownLatch(1);
 
-        zk = new ZooKeeper(SERVIDOR, 3000, evento -> {
+        String servidor = ConfiguracaoZooKeeper.obterServidor();
+
+        zk = new ZooKeeper(servidor, 3000, evento -> {
             if (evento.getState() ==
                 Watcher.Event.KeeperState.SyncConnected) {
                 conexao.countDown();
             }
         });
 
-        conexao.await();
+        if (!conexao.await(5, TimeUnit.SECONDS)) {
+            throw new Exception("Não foi possível conectar ao ZooKeeper.");
+        }
 
         criarNo(PAI);
         criarNo(FILA);
+        criarNo(PROCESSANDO);
     }
 
     private void criarNo(String caminho) throws Exception {
@@ -44,12 +58,18 @@ public class FilaMatriculas {
                     ZooDefs.Ids.OPEN_ACL_UNSAFE,
                     CreateMode.PERSISTENT);
             } catch (KeeperException.NodeExistsException e) {
-                // O nó já existe.
+                // Outro processo criou o nó.
             }
         }
     }
 
     public void produzir(String solicitacao) throws Exception {
+        String status = new EstadoMatriculas().consultar();
+
+        if (!status.equals("ABERTO")) {
+            throw new Exception("Matrículas não estão abertas.");
+        }
+
         zk.create(FILA + "/pedido-",
             solicitacao.getBytes(StandardCharsets.UTF_8),
             ZooDefs.Ids.OPEN_ACL_UNSAFE,
@@ -75,43 +95,80 @@ public class FilaMatriculas {
 
             Collections.sort(itens);
 
-            if (itens.isEmpty()) {
-                if (controle != null &&
-                    controle.consultar().equals("ENCERRANDO")) {
-                    return null;
+            for (String item : itens) {
+                String caminho = FILA + "/" + item;
+                String reserva = PROCESSANDO + "/" + item;
+
+                try {
+                    zk.create(reserva,
+                        nomeWorker.getBytes(StandardCharsets.UTF_8),
+                        ZooDefs.Ids.OPEN_ACL_UNSAFE,
+                        CreateMode.EPHEMERAL);
+
+                    byte[] dados = zk.getData(caminho, false, null);
+
+                    pedidoAtual = caminho;
+                    reservaAtual = reserva;
+
+                    return new String(dados, StandardCharsets.UTF_8);
+
+                } catch (KeeperException.NodeExistsException e) {
+                    // Outro worker está processando esse pedido.
+                } catch (KeeperException.NoNodeException e) {
+                    // O pedido já foi removido.
+                    try {
+                        zk.delete(reserva, -1);
+                    } catch (KeeperException.NoNodeException ignorado) {
+                    }
                 }
-
-                espera.await(1, TimeUnit.SECONDS);
-                continue;
             }
 
-            String caminho = FILA + "/" + itens.get(0);
-
-            try {
-                byte[] dados = zk.getData(caminho, false, null);
-                zk.delete(caminho, -1);
-
-                return new String(dados, StandardCharsets.UTF_8);
-
-            } catch (KeeperException.NoNodeException e) {
-                // Outro worker retirou o pedido.
+            if (controle != null &&
+                controle.consultar().equals("ENCERRANDO")) {
+                return null;
             }
+
+            espera.await(1, TimeUnit.SECONDS);
+        }
+    }
+
+    public void confirmar() throws Exception {
+        if (pedidoAtual == null) {
+            return;
+        }
+
+        try {
+            zk.delete(pedidoAtual, -1);
+
+            System.out.println("Pedido confirmado e removido da fila.");
+
+            zk.delete(reservaAtual, -1);
+
+        } finally {
+            pedidoAtual = null;
+            reservaAtual = null;
         }
     }
 
     public void fechar() throws Exception {
-        zk.close();
+        if (zk != null) {
+            zk.close();
+        }
     }
 
     public static void main(String[] args) throws Exception {
         FilaMatriculas fila = new FilaMatriculas();
 
         try {
-            if (args[0].equals("p")) {
+            if (args.length >= 2 && args[0].equals("p")) {
                 fila.produzir(args[1]);
 
-            } else if (args[0].equals("c")) {
-                System.out.println("Worker recebeu: " + fila.consumir());
+            } else if (args.length >= 1 && args[0].equals("c")) {
+                String pedido = fila.consumir();
+
+                if (pedido != null) {
+                    System.out.println("Pedido recebido: " + pedido);
+                }
             }
         } finally {
             fila.fechar();

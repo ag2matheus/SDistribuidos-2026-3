@@ -12,7 +12,6 @@ import org.apache.zookeeper.Watcher;
 
 public class EstadoMatriculas {
 
-    private static final String SERVIDOR = "127.0.0.1:2181";
     private static final String CONTROLE = "/matriculas/controle";
     private static final String STATUS = CONTROLE + "/status";
 
@@ -21,7 +20,9 @@ public class EstadoMatriculas {
     public EstadoMatriculas() throws Exception {
         CountDownLatch conexao = new CountDownLatch(1);
 
-        zk = new ZooKeeper(SERVIDOR, 3000, evento -> {
+        String servidor = ConfiguracaoZooKeeper.obterServidor();
+
+        zk = new ZooKeeper(servidor, 3000, evento -> {
             if (evento.getState() ==
                 Watcher.Event.KeeperState.SyncConnected) {
                 conexao.countDown();

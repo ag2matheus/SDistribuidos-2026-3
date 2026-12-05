@@ -1,0 +1,3 @@
+CALC101;Calculo I;2
+PROG101;Programacao Estruturada;3
+SD101;Sistemas Distribuidos;1

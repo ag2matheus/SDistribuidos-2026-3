@@ -15,15 +15,18 @@ public class ConexaoZooKeeper {
         CountDownLatch conexao = new CountDownLatch(1);
 
         Watcher watcher = (WatchedEvent evento) -> {
-            if (evento.getState() == Watcher.Event.KeeperState.SyncConnected) {
+            if (evento.getState() ==
+                Watcher.Event.KeeperState.SyncConnected) {
                 conexao.countDown();
             }
         };
 
-        ZooKeeper zk = new ZooKeeper("127.0.0.1:2181", 3000, watcher);
+        String servidor = ConfiguracaoZooKeeper.obterServidor();
+
+        ZooKeeper zk = new ZooKeeper(servidor, 3000, watcher);
 
         if (conexao.await(5, TimeUnit.SECONDS)) {
-            System.out.println("Conectado ao ZooKeeper!");
+            System.out.println("Conectado ao ZooKeeper: " + servidor);
 
             System.out.println("Nós existentes: " +
                     zk.getChildren("/", false));
