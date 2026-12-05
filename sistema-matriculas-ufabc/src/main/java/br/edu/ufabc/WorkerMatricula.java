@@ -33,8 +33,14 @@ public class WorkerMatricula {
         try {
             disciplinas.inicializar();
 
-            System.out.println(nome + " iniciado.");
+            // Registra o worker na eleição antes de iniciar a thread.
+            eleicao.iniciarEleicao();
             threadEleicao.start();
+
+            // Aguarda o registro dos três workers e define o líder.
+            eleicao.aguardarEleicao(totalWorkers);
+
+            System.out.println(nome + " iniciado.");
 
             controle.aguardarAbertura();
 

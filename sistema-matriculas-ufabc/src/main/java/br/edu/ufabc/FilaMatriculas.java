@@ -2,6 +2,7 @@
 package br.edu.ufabc;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -9,15 +10,18 @@ import java.util.concurrent.TimeUnit;
 
 import org.apache.zookeeper.CreateMode;
 import org.apache.zookeeper.KeeperException;
+import org.apache.zookeeper.Op;
 import org.apache.zookeeper.Watcher;
 import org.apache.zookeeper.ZooDefs;
 import org.apache.zookeeper.ZooKeeper;
+import org.apache.zookeeper.data.Stat;
 
 public class FilaMatriculas {
 
     private static final String PAI = "/matriculas";
     private static final String FILA = PAI + "/fila";
     private static final String PROCESSANDO = PAI + "/processando";
+    private static final String STATUS = PAI + "/controle/status";
 
     private ZooKeeper zk;
     private String nomeWorker;
@@ -34,14 +38,16 @@ public class FilaMatriculas {
 
         CountDownLatch conexao = new CountDownLatch(1);
 
-        String servidor = ConfiguracaoZooKeeper.obterServidor();
-
-        zk = new ZooKeeper(servidor, 3000, evento -> {
-            if (evento.getState() ==
-                Watcher.Event.KeeperState.SyncConnected) {
-                conexao.countDown();
+        zk = new ZooKeeper(
+            ConfiguracaoZooKeeper.obterServidor(),
+            3000,
+            evento -> {
+                if (evento.getState() ==
+                    Watcher.Event.KeeperState.SyncConnected) {
+                    conexao.countDown();
+                }
             }
-        });
+        );
 
         if (!conexao.await(5, TimeUnit.SECONDS)) {
             throw new Exception("Não foi possível conectar ao ZooKeeper.");
@@ -64,18 +70,35 @@ public class FilaMatriculas {
     }
 
     public void produzir(String solicitacao) throws Exception {
-        String status = new EstadoMatriculas().consultar();
 
-        if (!status.equals("ABERTO")) {
+        Stat versao = new Stat();
+
+        byte[] dados = zk.getData(STATUS, false, versao);
+
+        String estado = new String(dados, StandardCharsets.UTF_8);
+
+        if (!estado.equals("ABERTO")) {
             throw new Exception("Matrículas não estão abertas.");
         }
 
-        zk.create(FILA + "/pedido-",
-            solicitacao.getBytes(StandardCharsets.UTF_8),
-            ZooDefs.Ids.OPEN_ACL_UNSAFE,
-            CreateMode.PERSISTENT_SEQUENTIAL);
+        try {
+            zk.multi(Arrays.asList(
+                Op.check(STATUS, versao.getVersion()),
+                Op.create(
+                    FILA + "/pedido-",
+                    solicitacao.getBytes(StandardCharsets.UTF_8),
+                    ZooDefs.Ids.OPEN_ACL_UNSAFE,
+                    CreateMode.PERSISTENT_SEQUENTIAL
+                )
+            ));
 
-        System.out.println("Solicitação enviada: " + solicitacao);
+            System.out.println("Solicitação enviada: " + solicitacao);
+
+        } catch (KeeperException.BadVersionException e) {
+            throw new Exception(
+                "O período foi encerrado. Solicitação não enviada."
+            );
+        }
     }
 
     public String consumir() throws Exception {
@@ -100,17 +123,21 @@ public class FilaMatriculas {
                 String reserva = PROCESSANDO + "/" + item;
 
                 try {
-                    zk.create(reserva,
+                    zk.create(
+                        reserva,
                         nomeWorker.getBytes(StandardCharsets.UTF_8),
                         ZooDefs.Ids.OPEN_ACL_UNSAFE,
-                        CreateMode.EPHEMERAL);
+                        CreateMode.EPHEMERAL
+                    );
 
                     byte[] dados = zk.getData(caminho, false, null);
 
                     pedidoAtual = caminho;
                     reservaAtual = reserva;
 
-                    String numero = item.substring(item.lastIndexOf('-') + 1);
+                    String numero =
+                        item.substring(item.lastIndexOf('-') + 1);
+
                     ordemAtual = Long.parseLong(numero);
 
                     return new String(dados, StandardCharsets.UTF_8);

@@ -18,7 +18,7 @@ public class EleicaoLider {
     private static final String PREFIXO = "worker-";
 
     private ZooKeeper zk;
-    private String meuCaminho;
+    private volatile String meuCaminho;
     private String nome;
     private volatile boolean lider = false;
 
@@ -27,14 +27,16 @@ public class EleicaoLider {
 
         CountDownLatch conexao = new CountDownLatch(1);
 
-        String servidor = ConfiguracaoZooKeeper.obterServidor();
-
-        zk = new ZooKeeper(servidor, 3000, evento -> {
-            if (evento.getState() ==
-                Watcher.Event.KeeperState.SyncConnected) {
-                conexao.countDown();
+        zk = new ZooKeeper(
+            ConfiguracaoZooKeeper.obterServidor(),
+            3000,
+            evento -> {
+                if (evento.getState() ==
+                    Watcher.Event.KeeperState.SyncConnected) {
+                    conexao.countDown();
+                }
             }
-        });
+        );
 
         if (!conexao.await(5, TimeUnit.SECONDS)) {
             throw new Exception("Não foi possível conectar ao ZooKeeper.");
@@ -51,30 +53,71 @@ public class EleicaoLider {
                     ZooDefs.Ids.OPEN_ACL_UNSAFE,
                     CreateMode.PERSISTENT);
             } catch (KeeperException.NodeExistsException e) {
-                // Outro processo criou o nó.
             }
         }
     }
 
-    public void participar() throws Exception {
-        meuCaminho = zk.create(ELEICAO + "/" + PREFIXO,
-            nome.getBytes(),
-            ZooDefs.Ids.OPEN_ACL_UNSAFE,
-            CreateMode.EPHEMERAL_SEQUENTIAL);
+    public void iniciarEleicao() throws Exception {
+        if (meuCaminho == null) {
+            meuCaminho = zk.create(
+                ELEICAO + "/" + PREFIXO,
+                nome.getBytes(),
+                ZooDefs.Ids.OPEN_ACL_UNSAFE,
+                CreateMode.EPHEMERAL_SEQUENTIAL
+            );
 
-        System.out.println(nome + " entrou na eleição.");
+            System.out.println(nome + " entrou na eleição.");
+        }
+    }
+
+    public void aguardarEleicao(int totalWorkers) throws Exception {
+        iniciarEleicao();
 
         while (true) {
-            List<String> workers = zk.getChildren(ELEICAO, false);
+            CountDownLatch espera = new CountDownLatch(1);
+
+            List<String> workers = zk.getChildren(ELEICAO, evento -> {
+                espera.countDown();
+            });
+
             workers.removeIf(item -> !item.startsWith(PREFIXO));
             Collections.sort(workers);
 
-            String meuNo = meuCaminho.substring(ELEICAO.length() + 1);
+            if (workers.size() >= totalWorkers) {
+                String meuNo = meuCaminho.substring(
+                    ELEICAO.length() + 1
+                );
+
+                lider = workers.get(0).equals(meuNo);
+
+                if (lider) {
+                    System.out.println(nome + " foi eleito LÍDER!");
+                }
+
+                return;
+            }
+
+            espera.await(1, TimeUnit.SECONDS);
+        }
+    }
+
+    public void participar() throws Exception {
+        iniciarEleicao();
+
+        while (true) {
+            List<String> workers = zk.getChildren(ELEICAO, false);
+
+            workers.removeIf(item -> !item.startsWith(PREFIXO));
+            Collections.sort(workers);
+
+            String meuNo = meuCaminho.substring(
+                ELEICAO.length() + 1
+            );
+
             int posicao = workers.indexOf(meuNo);
 
             if (posicao == 0) {
                 lider = true;
-                System.out.println(nome + " foi eleito LÍDER!");
                 return;
             }
 
@@ -89,7 +132,6 @@ public class EleicaoLider {
                     espera.countDown();
                 }
             }) != null) {
-                System.out.println(nome + " aguardando o líder anterior.");
                 espera.await();
             }
         }
@@ -103,24 +145,5 @@ public class EleicaoLider {
         if (zk != null) {
             zk.close();
         }
-    }
-
-    public static void main(String[] args) throws Exception {
-        String nome = args.length > 0 ? args[0] : "Worker";
-
-        EleicaoLider eleicao = new EleicaoLider(nome);
-
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            try {
-                eleicao.fechar();
-            } catch (Exception e) {
-                System.out.println("Erro ao fechar conexão.");
-            }
-        }));
-
-        eleicao.participar();
-
-        // Mantém o processo ativo enquanto ele for o líder.
-        new CountDownLatch(1).await();
     }
 }
