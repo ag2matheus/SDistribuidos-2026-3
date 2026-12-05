@@ -22,7 +22,6 @@ public class WorkerMatricula {
         Thread threadEleicao = new Thread(() -> {
             try {
                 eleicao.participar();
-
             } catch (Exception e) {
                 if (!encerrando.get()) {
                     System.out.println(
@@ -37,26 +36,20 @@ public class WorkerMatricula {
         try {
             disciplinas.inicializar();
 
-            // Registra o worker na eleição.
             eleicao.iniciarEleicao();
 
-            // Cria a barreira usando o identificador do worker.
             barreira = new BarreiraWorkers(
                 eleicao.obterIdentificador()
             );
 
-            // Inicia o acompanhamento da eleição.
             threadEleicao.start();
 
-            // Aguarda a entrada dos três workers.
             eleicao.aguardarEleicao(totalWorkers);
 
             System.out.println(nome + " iniciado.");
 
-            // Aguarda a abertura das matrículas.
             controle.aguardarAbertura();
 
-            // Processa as solicitações da fila.
             while (true) {
 
                 String pedido = fila.consumir(controle);
@@ -77,6 +70,7 @@ public class WorkerMatricula {
                     String ra = dados[0];
                     String[] codigos = dados[1].split(",");
 
+                    System.out.println();
                     System.out.println(nome + " processando RA " + ra);
 
                     for (String codigo : codigos) {
@@ -93,27 +87,35 @@ public class WorkerMatricula {
                 fila.confirmar();
             }
 
-            // Todos os workers ativos aguardam na barreira.
-            System.out.println(nome + " chegou à barreira.");
+            System.out.println(nome + " aguardando os demais workers.");
 
             barreira.aguardar();
 
-            // Somente o líder atual publica os resultados.
-            if (eleicao.souLiderAtual()) {
+            // Todos verificam continuamente quem é o líder atual.
+            while (!barreira.estaLiberada()) {
 
-                System.out.println();
-                System.out.println("========================================");
-                System.out.println("     LÍDER: TODOS OS WORKERS TERMINARAM");
-                System.out.println("========================================");
-                System.out.println();
+                if (eleicao.souLiderAtual()) {
 
-                System.out.println("Resultado final das matrículas:");
+                    System.out.println();
+                    System.out.println("========================================");
+                    System.out.println("       " + nome + " PUBLICANDO RESULTADOS");
+                    System.out.println("========================================");
+                    System.out.println();
 
-                disciplinas.listar();
+                    disciplinas.listar();
+
+                    System.out.println();
+                    System.out.println("========================================");
+                    System.out.println("       PUBLICACAO CONCLUIDA");
+                    System.out.println("========================================");
+                    System.out.println();
+
+                    barreira.liberar();
+                    break;
+                }
+
+                Thread.sleep(500);
             }
-
-            // Libera os workers após a publicação.
-            barreira.liberar();
 
             System.out.println(nome + " finalizou.");
 

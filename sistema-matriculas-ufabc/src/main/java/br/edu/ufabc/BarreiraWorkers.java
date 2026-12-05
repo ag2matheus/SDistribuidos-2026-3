@@ -1,9 +1,8 @@
 
 package br.edu.ufabc;
 
-import java.util.HashSet;
+import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -20,6 +19,9 @@ public class BarreiraWorkers {
 
     private static final String ELEICAO =
         "/matriculas/eleicao";
+
+    private static final String LIBERADA =
+        CAMINHO + "/liberada";
 
     private ZooKeeper zk;
     private String meuNo;
@@ -42,7 +44,9 @@ public class BarreiraWorkers {
         );
 
         if (!conexao.await(5, TimeUnit.SECONDS)) {
-            throw new Exception("Não foi possível conectar ao ZooKeeper.");
+            throw new Exception(
+                "Não foi possível conectar ao ZooKeeper."
+            );
         }
 
         criarNo("/matriculas");
@@ -75,7 +79,9 @@ public class BarreiraWorkers {
             CreateMode.EPHEMERAL
         );
 
-        System.out.println("Worker chegou à barreira.");
+        System.out.println(
+            identificadorWorker + " chegou à barreira."
+        );
 
         while (true) {
 
@@ -91,14 +97,20 @@ public class BarreiraWorkers {
                 evento -> espera.countDown()
             );
 
-            Set<String> identificadoresChegaram = new HashSet<>();
-
-            for (String chegada : chegadas) {
-                identificadoresChegaram.add(chegada);
-            }
-
             ativos.removeIf(
                 worker -> !worker.startsWith("worker-")
+            );
+
+            chegadas.removeIf(
+                chegada -> chegada.equals("liberada")
+            );
+
+            Collections.sort(ativos);
+
+            System.out.println(
+                "Barreira: " + chegadas.size() +
+                " chegadas / " + ativos.size() +
+                " workers ativos."
             );
 
             if (!ativos.contains(identificadorWorker)) {
@@ -107,19 +119,22 @@ public class BarreiraWorkers {
                 );
             }
 
-            boolean todosChegaram = true;
-
-            for (String ativo : ativos) {
-                if (!identificadoresChegaram.contains(ativo)) {
-                    todosChegaram = false;
-                    break;
-                }
-            }
+            boolean todosChegaram = !ativos.isEmpty()
+                && chegadas.containsAll(ativos);
 
             if (todosChegaram) {
+                System.out.println();
                 System.out.println(
-                    "Todos os workers ativos chegaram à barreira."
+                    "========================================"
                 );
+                System.out.println(
+                    " TODOS OS WORKERS ATIVOS CHEGARAM!"
+                );
+                System.out.println(
+                    "========================================"
+                );
+                System.out.println();
+
                 return;
             }
 
@@ -127,7 +142,40 @@ public class BarreiraWorkers {
         }
     }
 
+    public boolean estaLiberada() throws Exception {
+
+        if (zk.exists(LIBERADA, false) == null) {
+            return false;
+        }
+
+        if (meuNo != null && zk.exists(meuNo, false) != null) {
+            try {
+                zk.delete(meuNo, -1);
+            } catch (KeeperException.NoNodeException e) {
+            }
+
+            meuNo = null;
+        }
+
+        return true;
+    }
+
     public void liberar() throws Exception {
+
+        System.out.println(
+            identificadorWorker + " liberando a barreira."
+        );
+
+        try {
+            zk.create(
+                LIBERADA,
+                identificadorWorker.getBytes(),
+                ZooDefs.Ids.OPEN_ACL_UNSAFE,
+                CreateMode.EPHEMERAL
+            );
+        } catch (KeeperException.NodeExistsException e) {
+            System.out.println("A barreira já foi liberada.");
+        }
 
         if (meuNo != null && zk.exists(meuNo, false) != null) {
             zk.delete(meuNo, -1);
@@ -136,19 +184,18 @@ public class BarreiraWorkers {
 
         while (true) {
 
-            CountDownLatch espera = new CountDownLatch(1);
+            List<String> chegadas = zk.getChildren(CAMINHO, false);
 
-            List<String> workers = zk.getChildren(
-                CAMINHO,
-                evento -> espera.countDown()
+            chegadas.removeIf(
+                chegada -> chegada.equals("liberada")
             );
 
-            if (workers.isEmpty()) {
+            if (chegadas.isEmpty()) {
                 System.out.println("Barreira liberada.");
                 return;
             }
 
-            espera.await(1, TimeUnit.SECONDS);
+            Thread.sleep(300);
         }
     }
 
