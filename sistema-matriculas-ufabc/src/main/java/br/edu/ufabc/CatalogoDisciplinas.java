@@ -4,6 +4,7 @@ package br.edu.ufabc;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -37,39 +38,41 @@ public class CatalogoDisciplinas {
         List<Disciplina> disciplinas = new ArrayList<>();
 
         InputStream arquivo = CatalogoDisciplinas.class
-                .getResourceAsStream("/disciplinas.txt");
+                .getResourceAsStream("/disciplinasOfertadas.txt");
 
         if (arquivo == null) {
-            throw new Exception("Arquivo disciplinas.txt não encontrado.");
+            throw new Exception(
+                "Arquivo disciplinasOfertadas.txt não encontrado."
+            );
         }
 
-        BufferedReader leitor = new BufferedReader(
-                new InputStreamReader(arquivo));
+        try (BufferedReader leitor = new BufferedReader(
+                new InputStreamReader(arquivo, StandardCharsets.UTF_8))) {
 
-        String linha;
+            String linha;
 
-        while ((linha = leitor.readLine()) != null) {
-            String[] dados = linha.split(";");
+            while ((linha = leitor.readLine()) != null) {
+                String[] dados = linha.split(";");
 
-            if (dados.length == 3) {
-                disciplinas.add(new Disciplina(
+                if (dados.length == 3) {
+                    disciplinas.add(new Disciplina(
                         dados[0],
                         dados[1],
                         Integer.parseInt(dados[2])
-                ));
+                    ));
+                }
             }
         }
 
-        leitor.close();
         return disciplinas;
     }
 
     public static void main(String[] args) throws Exception {
         for (Disciplina disciplina : carregar()) {
             System.out.println(
-                    disciplina.getCodigo() + " - " +
-                    disciplina.getNome() + " - " +
-                    disciplina.getVagas() + " vagas"
+                disciplina.getCodigo() + " - " +
+                disciplina.getNome() + " - " +
+                disciplina.getVagas() + " vagas"
             );
         }
     }

@@ -2,7 +2,9 @@
 package br.edu.ufabc;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -16,21 +18,36 @@ import org.apache.zookeeper.ZooKeeper;
 public class ControleDisciplinas {
 
     private static final String PAI = "/matriculas/disciplinas";
+    private static final String ALUNOS = "/matriculas/alunos";
     private static final String LOCKS = "/matriculas/locks";
 
     private ZooKeeper zk;
 
+    private static class Candidato {
+        String ra;
+        double cr;
+        String no;
+
+        Candidato(String ra, double cr, String no) {
+            this.ra = ra;
+            this.cr = cr;
+            this.no = no;
+        }
+    }
+
     public ControleDisciplinas() throws Exception {
         CountDownLatch conexao = new CountDownLatch(1);
 
-        String servidor = ConfiguracaoZooKeeper.obterServidor();
-
-        zk = new ZooKeeper(servidor, 3000, evento -> {
-            if (evento.getState() ==
-                Watcher.Event.KeeperState.SyncConnected) {
-                conexao.countDown();
+        zk = new ZooKeeper(
+            ConfiguracaoZooKeeper.obterServidor(),
+            3000,
+            evento -> {
+                if (evento.getState() ==
+                    Watcher.Event.KeeperState.SyncConnected) {
+                    conexao.countDown();
+                }
             }
-        });
+        );
 
         if (!conexao.await(5, TimeUnit.SECONDS)) {
             throw new Exception("Não foi possível conectar ao ZooKeeper.");
@@ -38,6 +55,7 @@ public class ControleDisciplinas {
 
         criarNo("/matriculas");
         criarNo(PAI);
+        criarNo(ALUNOS);
         criarNo(LOCKS);
     }
 
@@ -48,51 +66,47 @@ public class ControleDisciplinas {
                     ZooDefs.Ids.OPEN_ACL_UNSAFE,
                     CreateMode.PERSISTENT);
             } catch (KeeperException.NodeExistsException e) {
-                // Outro processo criou o nó.
             }
         }
     }
 
     public void inicializar() throws Exception {
         List<CatalogoDisciplinas.Disciplina> disciplinas =
-                CatalogoDisciplinas.carregar();
+            CatalogoDisciplinas.carregar();
 
         for (CatalogoDisciplinas.Disciplina disciplina : disciplinas) {
             String codigo = disciplina.getCodigo();
             String caminho = PAI + "/" + codigo;
-            String alunos = caminho + "/alunos";
 
-            byte[] capacidade = String.valueOf(disciplina.getVagas())
-                    .getBytes(StandardCharsets.UTF_8);
+            criarNo(caminho + "/alunos");
+            criarNo(caminho + "/candidatos");
+            criarNo(LOCKS + "/" + codigo);
+
+            String capacidade = String.valueOf(disciplina.getVagas());
 
             if (zk.exists(caminho, false) == null) {
-                try {
-                    zk.create(caminho, capacidade,
-                        ZooDefs.Ids.OPEN_ACL_UNSAFE,
-                        CreateMode.PERSISTENT);
-                } catch (KeeperException.NodeExistsException e) {
-                    // Outro processo inicializou a disciplina.
-                }
+                zk.create(caminho,
+                    capacidade.getBytes(StandardCharsets.UTF_8),
+                    ZooDefs.Ids.OPEN_ACL_UNSAFE,
+                    CreateMode.PERSISTENT);
             }
 
-            String capacidadeAtual = new String(
-                    zk.getData(caminho, false, null),
-                    StandardCharsets.UTF_8);
+            String atual = new String(
+                zk.getData(caminho, false, null),
+                StandardCharsets.UTF_8);
 
-            if (!capacidadeAtual.equals(String.valueOf(disciplina.getVagas()))) {
+            if (!atual.equals(capacidade)) {
                 throw new Exception(
-                    "Capacidade diferente para a disciplina " + codigo);
+                    "Capacidade diferente para " + codigo);
             }
-
-            criarNo(alunos);
-            criarNo(LOCKS + "/" + codigo);
         }
     }
 
     private String obterLock(String codigo) throws Exception {
         String pasta = LOCKS + "/" + codigo;
 
-        String meuLock = zk.create(pasta + "/lock-",
+        String meuLock = zk.create(
+            pasta + "/lock-",
             new byte[0],
             ZooDefs.Ids.OPEN_ACL_UNSAFE,
             CreateMode.EPHEMERAL_SEQUENTIAL);
@@ -128,78 +142,194 @@ public class ControleDisciplinas {
                 zk.delete(meuLock, -1);
             }
         } catch (KeeperException.NoNodeException e) {
-            // O Lock já foi removido.
         }
     }
 
+    private List<Candidato> carregarCandidatos(String codigo)
+            throws Exception {
+
+        String pasta = PAI + "/" + codigo + "/candidatos";
+
+        List<String> nos = zk.getChildren(pasta, false);
+        List<Candidato> candidatos = new ArrayList<>();
+
+        for (String no : nos) {
+            String caminho = pasta + "/" + no;
+
+            String dados = new String(
+                zk.getData(caminho, false, null),
+                StandardCharsets.UTF_8);
+
+            String[] partes = dados.split(";");
+
+            if (partes.length == 2) {
+                candidatos.add(new Candidato(
+                    partes[0],
+                    Double.parseDouble(partes[1]),
+                    no
+                ));
+            }
+        }
+
+        candidatos.sort(
+            Comparator.comparingDouble((Candidato c) -> c.cr)
+                .reversed()
+                .thenComparing(c -> c.no)
+        );
+
+        return candidatos;
+    }
+
+    private int obterCapacidade(String codigo) throws Exception {
+        String caminho = PAI + "/" + codigo;
+
+        return Integer.parseInt(new String(
+            zk.getData(caminho, false, null),
+            StandardCharsets.UTF_8));
+    }
+
+    private String situacao(String codigo, String ra,
+            List<Candidato> candidatos, int capacidade) {
+
+        for (int i = 0; i < candidatos.size(); i++) {
+            Candidato candidato = candidatos.get(i);
+
+            if (candidato.ra.equals(ra)) {
+                int posicao = i + 1;
+
+                if (posicao <= capacidade) {
+                    return "Aluno " + ra + " matriculado em " + codigo +
+                        " (posição " + posicao + ")";
+                }
+
+                return "Aluno " + ra + " na lista de espera de " +
+                    codigo + " (posição " + posicao + ")";
+            }
+        }
+
+        return "Aluno não encontrado em " + codigo;
+    }
+
     public String matricular(String ra, String codigo) throws Exception {
-        if (!ra.matches("[A-Za-z0-9_-]+")) {
-            throw new Exception("RA inválido.");
+        if (!ra.matches("[A-Za-z0-9_-]+") ||
+            !codigo.matches("[A-Za-z0-9_-]+")) {
+            throw new Exception("RA ou código inválido.");
+        }
+
+        String caminhoAluno = ALUNOS + "/" + ra;
+
+        if (zk.exists(caminhoAluno, false) == null) {
+            throw new Exception("Aluno não cadastrado: " + ra);
         }
 
         String disciplina = PAI + "/" + codigo;
-        String alunos = disciplina + "/alunos";
+        String candidatos = disciplina + "/candidatos";
 
         if (zk.exists(disciplina, false) == null) {
             throw new Exception("Disciplina não encontrada: " + codigo);
         }
 
+        double cr = Double.parseDouble(new String(
+            zk.getData(caminhoAluno, false, null),
+            StandardCharsets.UTF_8));
+
         String meuLock = obterLock(codigo);
 
         try {
-            String caminhoAluno = alunos + "/" + ra;
+            List<Candidato> atuais = carregarCandidatos(codigo);
 
-            if (zk.exists(caminhoAluno, false) != null) {
-                return "Aluno já matriculado em " + codigo;
+            for (Candidato candidato : atuais) {
+                if (candidato.ra.equals(ra)) {
+                    return situacao(codigo, ra, atuais,
+                        obterCapacidade(codigo));
+                }
             }
 
-            int capacidade = Integer.parseInt(
-                new String(zk.getData(disciplina, false, null),
-                    StandardCharsets.UTF_8));
+            System.out.println(
+                "Registrando aluno " + ra + " com CR " + cr +
+                " em " + codigo);
 
-            int ocupadas = zk.getChildren(alunos, false).size();
-
-            if (ocupadas >= capacidade) {
-                return "Sem vagas em " + codigo;
-            }
-
-            System.out.println("Vaga disponível para " + ra + ".");
-            System.out.println("Aguardando 15 segundos com o Lock adquirido...");
+            System.out.println(
+                "Aguardando 15 segundos com o Lock adquirido...");
 
             Thread.sleep(15000);
 
-            zk.create(caminhoAluno,
-                ra.getBytes(StandardCharsets.UTF_8),
+            zk.create(
+                candidatos + "/candidato-",
+                (ra + ";" + cr).getBytes(StandardCharsets.UTF_8),
                 ZooDefs.Ids.OPEN_ACL_UNSAFE,
-                CreateMode.PERSISTENT);
+                CreateMode.PERSISTENT_SEQUENTIAL);
 
-            return "Matrícula aprovada em " + codigo;
+            List<Candidato> atualizados = carregarCandidatos(codigo);
+
+            return situacao(codigo, ra, atualizados,
+                obterCapacidade(codigo));
 
         } finally {
             liberarLock(meuLock);
         }
     }
 
+    public String consultarResultado(String ra) throws Exception {
+        StringBuilder resultado = new StringBuilder();
+
+        boolean encontrou = false;
+
+        for (CatalogoDisciplinas.Disciplina disciplina :
+                CatalogoDisciplinas.carregar()) {
+
+            List<Candidato> candidatos =
+                carregarCandidatos(disciplina.getCodigo());
+
+            for (Candidato candidato : candidatos) {
+                if (candidato.ra.equals(ra)) {
+                    resultado.append(
+                        situacao(
+                            disciplina.getCodigo(),
+                            ra,
+                            candidatos,
+                            obterCapacidade(disciplina.getCodigo())
+                        )
+                    ).append("\n");
+
+                    encontrou = true;
+                }
+            }
+        }
+
+        if (!encontrou) {
+            return "Nenhuma solicitação encontrada para o aluno " + ra;
+        }
+
+        return resultado.toString();
+    }
+
     public void listar() throws Exception {
-        List<CatalogoDisciplinas.Disciplina> disciplinas =
-                CatalogoDisciplinas.carregar();
+        for (CatalogoDisciplinas.Disciplina disciplina :
+                CatalogoDisciplinas.carregar()) {
 
-        for (CatalogoDisciplinas.Disciplina disciplina : disciplinas) {
-            String caminho = PAI + "/" +
-                    disciplina.getCodigo() + "/alunos";
+            String codigo = disciplina.getCodigo();
 
-            int ocupadas = zk.getChildren(caminho, false).size();
+            List<Candidato> candidatos = carregarCandidatos(codigo);
+            int capacidade = obterCapacidade(codigo);
 
-            int capacidade = Integer.parseInt(
-                new String(zk.getData(
-                    PAI + "/" + disciplina.getCodigo(),
-                    false, null), StandardCharsets.UTF_8));
+            int matriculados = Math.min(candidatos.size(), capacidade);
+            int espera = Math.max(0, candidatos.size() - capacidade);
 
             System.out.println(
-                disciplina.getCodigo() + " - " +
-                disciplina.getNome() + ": " +
-                ocupadas + "/" + capacidade + " vagas ocupadas"
-            );
+                codigo + " - " + disciplina.getNome() +
+                ": " + matriculados + "/" + capacidade +
+                " matriculados; " + espera + " em lista de espera");
+
+            for (int i = 0; i < candidatos.size(); i++) {
+                Candidato c = candidatos.get(i);
+
+                System.out.println(
+                    "  " + (i + 1) + "º - RA " + c.ra +
+                    " - CR " + c.cr +
+                    (i < capacidade ? " - Matriculado" : " - Espera")
+                );
+            }
         }
     }
 
@@ -215,10 +345,17 @@ public class ControleDisciplinas {
         try {
             controle.inicializar();
 
-            if (args.length == 2) {
-                System.out.println(controle.matricular(args[0], args[1]));
+            if (args.length == 2 && args[0].equals("consultar")) {
+                System.out.println(
+                    controle.consultarResultado(args[1]));
+
+            } else if (args.length == 2) {
+                System.out.println(
+                    controle.matricular(args[0], args[1]));
+
             } else if (args.length != 0) {
-                System.out.println("Uso: ControleDisciplinas <RA> <CODIGO>");
+                System.out.println(
+                    "Uso: ControleDisciplinas <RA> <CODIGO>");
             }
 
             controle.listar();
